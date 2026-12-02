@@ -1,3 +1,23 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.env
+
+# runtime data (uploaded images and metadata)
+data/*
+!data/.gitkeep
+
+# nginx runtime files
+nginx/*.log
+nginx/*.pid
+temp/
+
+# LaTeX build files
+reports/*.aux
+reports/*.log
+reports/*.out
+reports/*.toc
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
