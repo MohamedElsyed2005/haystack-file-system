@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Haystack File System</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1>Haystack File System</h1>
+
+  <section>
+    <h2>Upload an image</h2>
+    <input type="file" id="fileInput" accept="image/*">
+    <button id="uploadButton">Upload</button>
+    <p id="message"></p>
+  </section>
+
+  <section>
+    <h2>Cache statistics</h2>
+    <button id="statsButton">Refresh</button>
+    <div class="stats">
+      <div><h3>Directory cache</h3><pre id="directoryStats">-</pre></div>
+      <div><h3>Photo cache</h3><pre id="photoStats">-</pre></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Images</h2>
+    <button id="reloadButton">Reload images</button>
+    <div id="gallery"></div>
+  </section>
+
+  <script src="app.js"></script>
+</body>
+</html>

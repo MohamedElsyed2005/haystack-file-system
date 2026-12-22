@@ -1,0 +1,288 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=0.75in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\setlist{itemsep=1pt,topsep=3pt}
+\setlength{\parskip}{3pt}
+\setlength{\parindent}{0pt}
+\emergencystretch=2em
+
+% Everything still to be filled in is marked with \todo{...} (printed in red).
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
+\newcommand{\screenshot}[1]{%
+  \begin{center}\fbox{\parbox{0.8\linewidth}{\centering\vspace{1.2cm}\textcolor{red}{\textbf{[SCREENSHOT: #1]}}\vspace{1.2cm}}}\end{center}}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\begin{document}
+
+% ---------------- 1. Title page ----------------
+\begin{titlepage}
+\centering
+{\Large\bfseries Alexandria National University\par}
+\vspace{2pt}
+{\large College of Computing\par}
+{\large Cyber Security Program\par}
+\vspace{1.5cm}
+{\large Course 00304N: Distributed Processing\par}
+{\large Instructor: Dr.\ Laurine Armeya\par}
+{\large Teaching Assistants: Staff Members\par}
+\vspace{2cm}
+{\Huge\bfseries Lab 3: Haystack File System\par}
+\vspace{4pt}
+{\large A Distributed Photo Store with Directory, Storage and In-Memory Caches\par}
+\vspace{2cm}
+{\large\bfseries Team Members\par}
+\vspace{6pt}
+\begin{tabular}{lll}
+\toprule
+\textbf{Name} & \textbf{Email} & \textbf{ID}\\
+\midrule
+\todo{Member 1 name} & \todo{email} & \todo{ID}\\
+\todo{Member 2 name} & \todo{email} & \todo{ID}\\
+\todo{Member 3 name (if any)} & \todo{email} & \todo{ID}\\
+\bottomrule
+\end{tabular}
+\vfill
+{\large \todo{Submission date}\par}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% ---------------- 2. Introduction ----------------
+\section{Introduction}
+The Haystack paper describes the object store that Facebook built for photos. A photo is stored once, a small \emph{directory} knows where it is, and in-memory caches keep popular data close so most requests never touch the disk. This lab asks us to build our own small version of the same idea and to run it as a real distributed system on at least two networked computers.
+
+Our implementation is written in Go and uses only its standard library. It has two backend services (a Directory Service and a Photo Storage Service) that talk over HTTP, one in-memory cache in each service, and NGINX as the web front end. A simple web page lets a user upload, view and delete images and look at the cache statistics.
+
+% ---------------- 3. Objectives ----------------
+\section{Project Objectives}
+\begin{itemize}
+  \item Store image files and image metadata in two separate stores.
+  \item Give each store its own, independent in-memory cache (hits, misses, maximum capacity, eviction).
+  \item Upload, retrieve, list and delete images using unique image IDs.
+  \item Invalidate cached data when an image is deleted.
+  \item Handle missing images, invalid requests and failures of the other service.
+  \item Use NGINX as the reverse proxy in front of the system.
+  \item Deploy the parts on at least two networked computers.
+  \item Keep the design simple enough that every team member can explain all of it.
+\end{itemize}
+
+% ---------------- 4. Architecture ----------------
+\section{System Architecture}
+Figure~\ref{fig:arch} shows the system. The browser only talks to NGINX. NGINX serves the web page itself and forwards every request under \code{/api/} to the Directory Service. The Directory Service looks up metadata (first in its cache, then in a JSON file) and asks the Photo Storage Service, over HTTP, for the image bytes. The Photo Storage Service looks in its own cache and then on its disk. As the assignment allows, there is no CDN: all requests enter through the front end.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw,rounded corners,minimum width=2.4cm,minimum height=0.9cm,align=center,font=\small},
+  sub/.style={draw,dashed,rounded corners,minimum width=2.3cm,minimum height=0.7cm,align=center,font=\footnotesize},
+  arr/.style={-{Stealth},thick}]
+  \node[box] (browser) {Browser};
+  \node[box,right=0.9cm of browser] (nginx) {NGINX\\ \footnotesize port 8080};
+  \node[box,right=0.9cm of nginx] (dir) {Directory Service\\ \footnotesize port 8001};
+  \node[box,right=3.4cm of dir] (photo) {Photo Storage\\ Service\\ \footnotesize port 8002};
+  \node[sub,below=0.6cm of dir,xshift=-1.25cm] (dcache) {Directory cache\\ (metadata)};
+  \node[sub,below=0.6cm of dir,xshift=1.25cm] (json) {metadata.json};
+  \node[sub,below=0.6cm of photo,xshift=-1.25cm] (pcache) {Photo cache\\ (image bytes)};
+  \node[sub,below=0.6cm of photo,xshift=1.25cm] (files) {image files};
+  \draw[arr] (browser) -- (nginx);
+  \draw[arr] (nginx) -- (dir);
+  \draw[arr] (dir) -- node[above,font=\scriptsize]{HTTP} (photo);
+  \draw (dir) -- (dcache); \draw (dir) -- (json);
+  \draw (photo) -- (pcache); \draw (photo) -- (files);
+  \node[draw,dotted,fit=(nginx)(dir)(dcache)(json),inner sep=6pt,label={[font=\small]above:Computer A}] {};
+  \node[draw,dotted,fit=(photo)(pcache)(files),inner sep=6pt,label={[font=\small]above:Computer B}] {};
+\end{tikzpicture}
+\caption{System architecture and its placement on two computers.}
+\label{fig:arch}
+\end{figure}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{llll}
+\toprule
+\textbf{Component} & \textbf{Computer} & \textbf{Port} & \textbf{Responsibility}\\
+\midrule
+NGINX & A & 8080 & Serves the web page, forwards \code{/api/} requests\\
+Directory Service & A & 8001 & Metadata (JSON file), directory cache, talks to Photo Service\\
+Photo Storage Service & B & 8002 & Image files, photo cache\\
+\bottomrule
+\end{tabular}
+\caption{Components and their placement.}
+\end{table}
+
+% ---------------- 5. Implementation ----------------
+\section{Implementation Details}
+\subsection{Technologies}
+Go (standard library only, no external packages): \code{net/http} for both services and for the HTTP calls from the Directory Service to the Photo Service, \code{encoding/json} and a JSON file for metadata, the local file system for images, a map with a mutex (\code{sync.Mutex}) and \code{container/list} for the caches, NGINX as reverse proxy, plain HTML/CSS/JavaScript for the front end and Go's \code{testing} and \code{net/http/httptest} packages for the tests.
+
+\subsection{Project structure}
+\begin{itemize}
+  \item \code{directory/directory.go}: the Directory Service (endpoints, JSON file, calls to the Photo Service).
+  \item \code{photo/photo.go}: the Photo Storage Service (endpoints, files on disk).
+  \item \code{cache/cache.go}: the in-memory cache used by both services.
+  \item \code{cmd/directory/main.go}, \code{cmd/photo/main.go}: start the two services and read the settings from environment variables.
+  \item \code{frontend/}: \code{index.html}, \code{style.css}, \code{app.js}.
+  \item \code{nginx/nginx.conf}: reverse proxy configuration.
+  \item \code{*\_test.go} in \code{cache/}, \code{photo/} and \code{directory/}: automated tests.
+\end{itemize}
+
+\subsection{API}
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lp{9.5cm}}
+\toprule
+\textbf{Request} & \textbf{Meaning}\\
+\midrule
+\code{POST /images?filename=x} & Upload; body is the raw image; returns metadata with the new ID\\
+\code{GET /images} & List the metadata of all images\\
+\code{GET /images/\{id\}} & Return the image; headers \code{X-Directory-Cache} and \code{X-Photo-Cache} say HIT or MISS\\
+\code{GET /images/\{id\}/metadata} & Return the metadata only\\
+\code{DELETE /images/\{id\}} & Delete image, metadata and cached copies\\
+\code{GET /cache/stats} & Directory cache statistics\\
+\code{GET /photo-cache/stats} & Photo cache statistics (fetched from the Photo Service)\\
+\midrule
+\code{PUT/GET/DELETE /photos/\{id\}} & Photo Service: store, read, delete the bytes of one image\\
+\code{GET /cache/stats} & Photo Service: its cache statistics\\
+\bottomrule
+\end{tabular}
+\caption{HTTP interface. The first group is reached through NGINX under \code{/api}; the second group is the internal Photo Service interface.}
+\end{table}
+
+\subsection{Request flows}
+\textbf{Upload.} The Directory Service checks that the content type is \code{image/*}, that the body is not empty and not larger than 5~MB. It creates a unique ID (a random 128-bit value from Go's \code{crypto/rand}, written as 32 hexadecimal characters), sends the bytes to the Photo Service (\code{PUT /photos/\{id\}}) and only if that succeeds writes the metadata (filename, content type, size, upload time) to the JSON file.
+
+\textbf{Retrieve.} The Directory Service finds the metadata (cache, then JSON file; unknown ID gives 404), then asks the Photo Service for the bytes (cache, then disk) and returns them with the stored content type.
+
+\textbf{Delete.} The Directory Service asks the Photo Service to delete the file first. Only after that succeeds does it remove the metadata and invalidate its cache entry. The Photo Service removes its own cache entry as part of the delete.
+
+\textbf{Errors.} Invalid IDs and invalid uploads give 400, unknown images 404, too large uploads 413. If the Photo Service cannot be reached the Directory Service answers 502, and 504 if it does not answer within 3 seconds.
+
+% ---------------- 6. Directory and storage ----------------
+\section{Directory and Photo Storage}
+\textbf{Directory (metadata).} The Directory Service keeps one JSON file (\code{data/metadata.json}) that maps each image ID to its metadata. Every change reads the file, modifies it and writes it back; a lock protects this read--modify--write, and the file is written to a temporary file and then renamed, so a crash cannot leave a half-written file. Because the file is read from disk on a cache miss, metadata survives a restart of the service.
+
+\textbf{Photo storage.} The Photo Storage Service stores each image as one file named by its ID in \code{data/photos/}. It does not know filenames or content types: it only maps an ID to bytes. IDs are checked against a strict pattern (32 hexadecimal characters) before being used in a file path, which also prevents path tricks such as \code{../}.
+
+Keeping the metadata and the bytes in separate services means each can be placed, scaled or replaced independently, which is the central idea of Haystack.
+
+% ---------------- 7. Caching ----------------
+\section{Caching Mechanism}
+There are two independent caches: the \emph{directory cache} (metadata, in the Directory Service on Computer A) and the \emph{photo cache} (image bytes, in the Photo Storage Service on Computer B). Both use the same small package (\code{cache/cache.go}): a Go \code{map} plus a \code{container/list} (to remember the order of use), protected by a \code{sync.Mutex}. The package is generic, so the directory cache stores metadata and the photo cache stores bytes. Each service creates its own cache object in its own program, on its own computer, so the two caches share nothing.
+
+\begin{itemize}
+  \item \textbf{Hit/miss:} \code{get} counts a hit if the key is present and a miss otherwise. On a miss the service reads from the file (directory) or from the disk (photo) and then stores the result with \code{put}.
+  \item \textbf{Capacity:} each cache has a maximum number of entries (default 50 for the directory cache, 20 for the photo cache; configurable with environment variables).
+  \item \textbf{Eviction:} when the cache is full, the least recently used entry is removed (the back of the \code{container/list}) and the eviction counter increases.
+  \item \textbf{Invalidation:} deleting an image removes its entry from both caches. Uploading an ID also drops any old photo cache entry for that ID.
+  \item \textbf{Statistics:} \code{/cache/stats} and \code{/photo-cache/stats} return size, capacity, hits, misses and evictions. Image responses carry \code{X-Directory-Cache} and \code{X-Photo-Cache} headers, and the web page shows them next to each image.
+\end{itemize}
+
+% ---------------- 8. Design decisions ----------------
+\section{Design Decisions and Trade-offs}
+\begin{itemize}
+  \item \textbf{Simple Go stack (standard library only) instead of Cassandra/Redis/Memcached.} The assignment recommends but does not require them. A JSON file and in-memory maps are easy to understand and explain, but the JSON file is rewritten completely on every change, does not scale to very many images, and the caches live inside the service process (they are lost on restart and not shared between several instances).
+  \item \textbf{Images flow through the Directory Service.} Haystack returns a reference and the client fetches the image from the CDN/cache directly. Here the client always talks to one entry point, which is simpler (one URL, no CDN), but the Directory Service becomes a bottleneck for image bytes and adds one extra network hop.
+  \item \textbf{Cache by number of entries.} Counting entries is simple; limiting by bytes would control memory better for images of very different sizes.
+  \item \textbf{LRU eviction.} Slightly more logic than ``remove the oldest'' but keeps frequently used images in memory.
+  \item \textbf{Delete order.} The file is deleted before the metadata. If the Photo Service is down, the delete fails with 502 and the metadata stays, so the user can retry. The opposite order could leave files nobody can find.
+  \item \textbf{Upload order.} The file is stored before the metadata, so a failed upload never leaves metadata pointing to nothing. A crash between the two steps can leave an unused file on Computer B (an orphan); we accept this and do not run a cleanup job.
+  \item \textbf{Timeouts.} Calls to the Photo Service time out after 3 seconds so a dead computer cannot block requests forever.
+  \item \textbf{No authentication, no replication.} Not required by the assignment. Each service is a single point of failure.
+  \item \textbf{Limits.} Only \code{image/*} uploads up to 5~MB are accepted.
+\end{itemize}
+
+% ---------------- 9. Deployment ----------------
+\section{Deployment on Two Computers}
+\begin{itemize}
+  \item \textbf{Computer A} (\todo{IP address}): NGINX (port 8080), Directory Service (port 8001), \code{data/metadata.json}. The variable \code{PHOTO\_SERVICE\_URL} points to B.
+  \item \textbf{Computer B} (\todo{IP address}): Photo Storage Service listening on all network interfaces, port 8002, \code{data/photos/}. The Windows firewall has an inbound rule allowing TCP port 8002.
+\end{itemize}
+Both computers are in the same local network (\todo{describe the network, e.g.\ same Wi-Fi/router}). The exact commands are in the project's \code{README.md}.
+
+\screenshot{Computer A and Computer B IP addresses (ipconfig)}
+\screenshot{Test-NetConnection from A to B port 8002}
+\screenshot{Services running in the terminals of A and B}
+
+\todo{Describe the actual deployment: which computers were used, operating systems, problems found and how they were solved.}
+
+% ---------------- 10. Testing ----------------
+\section{Testing}
+The automated tests are in \code{*\_test.go} files and are run with \code{go test ./...}. The tests start both services inside the test program with Go's \code{httptest} package, so no running servers are needed. They cover:
+\begin{itemize}
+  \item uploading images, unique IDs, retrieving the same bytes, listing, deleting (image and metadata);
+  \item metadata saved in the JSON file and still available after a simulated restart;
+  \item cache misses and hits in both caches, eviction when the capacity is reached, and the independence of the two caches;
+  \item cache invalidation after delete;
+  \item missing images (404), invalid IDs and invalid uploads (400, 413);
+  \item the Photo Service being unreachable during upload, retrieval and delete (502).
+\end{itemize}
+\todo{Paste the real output of \code{go test ./...} (which tests passed) and note the date and computer used.}
+
+\subsection{Manual tests on two computers}
+\todo{Fill in the real outcome of each manual test: upload from the web page, retrieve, list, delete, MISS then HIT, stop the Photo Service on Computer B and try to upload/retrieve/delete.}
+
+% ---------------- 11. Results ----------------
+\section{Results}
+\subsection{Screenshots}
+\screenshot{Web page with uploaded images and cache results}
+\screenshot{Cache statistics before and after repeated requests}
+\screenshot{Error message shown when the Photo Service is stopped}
+
+\subsection{Cache behaviour}
+\begin{table}[h]
+\centering
+\begin{tabular}{lccc}
+\toprule
+\textbf{Experiment} & \textbf{Hits} & \textbf{Misses} & \textbf{Evictions}\\
+\midrule
+First request after upload & \todo{} & \todo{} & \todo{}\\
+Repeated request for the same image & \todo{} & \todo{} & \todo{}\\
+More images than the cache capacity & \todo{} & \todo{} & \todo{}\\
+After deleting an image & \todo{} & \todo{} & \todo{}\\
+\bottomrule
+\end{tabular}
+\caption{Cache results (to be filled in from the real experiments).}
+\end{table}
+
+\subsection{Performance}
+\begin{table}[h]
+\centering
+\begin{tabular}{lcc}
+\toprule
+\textbf{Measurement} & \textbf{Cache miss} & \textbf{Cache hit}\\
+\midrule
+Time to retrieve one image (ms) & \todo{} & \todo{}\\
+\bottomrule
+\end{tabular}
+\caption{Retrieval time (to be measured on the two-computer deployment; describe the image size and how it was measured).}
+\end{table}
+
+\todo{Any further measurements or observations from the real deployment.}
+
+% ---------------- 12. Challenges ----------------
+\section{Challenges}
+\todo{Describe the greatest challenges the team actually experienced (for example networking and firewall setup between the two computers, NGINX configuration on Windows, cache invalidation, handling failures of the other service) and how they were solved.}
+
+% ---------------- 13. Conclusion ----------------
+\section{Conclusion}
+We built a small distributed version of the Haystack idea: image metadata and image bytes are stored by two different services that communicate over HTTP, each service has its own in-memory cache with a capacity limit, eviction and invalidation on delete, and NGINX provides the single entry point. The design deliberately favours simplicity; its main limits (JSON file, caches inside the process, no replication, images passing through the directory service) are listed in the trade-offs section. \todo{Final conclusion based on the real deployment results, and possible future work.}
+
+% ---------------- 14. References ----------------
+\section*{References}
+\begin{enumerate}[label={[\arabic*]}]
+  \item D.\ Beaver, S.\ Kumar, H.\ C.\ Li, J.\ Sobel, P.\ Vajgel, \emph{Finding a Needle in Haystack: Facebook's Photo Storage}, OSDI 2010.
+  \item Go documentation: \code{net/http}, \code{encoding/json}, \code{container/list}, \code{sync}, \code{testing}, \url{https://pkg.go.dev/std}.
+  \item NGINX documentation, \url{https://nginx.org/en/docs/}.
+  \item Lab 3 assignment sheet: Haystack File System, Alexandria National University.
+\end{enumerate}
+
+\end{document}
